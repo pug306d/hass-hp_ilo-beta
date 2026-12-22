@@ -47,7 +47,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import dt as dt_util
 
-from .coordinator import HpIloDataUpdateCoordinator, HpIloData
+from .coordinator import HEALTH_STATES, HpIloDataUpdateCoordinator, HpIloData
 
 DOMAIN = "hp_ilo"
 _LOGGER = logging.getLogger(__name__)
@@ -83,6 +83,17 @@ def _numeric_or_none(value: Any) -> int | float | None:
         return None
     return value
 
+
+# Health sensors: part of the server -> entity name
+HEALTH_SENSORS = {
+    "server": "Server Health",
+    "fans": "Fan Health",
+    "memory": "Memory Health",
+    "power_supplies": "Power Supply Health",
+    "processor": "Processor Health",
+    "storage": "Storage Health",
+    "temperature": "Temperature Health",
+}
 
 SENSOR_TYPES = {
     "server_name": ["Server Name", "get_server_name"],
@@ -229,6 +240,20 @@ async def async_setup_entry(
                     coordinator=coordinator,
                     entry=entry,
                     device_info=device_info,
+                )
+            )
+
+    # Health sensors
+    for part, name in HEALTH_SENSORS.items():
+        if part in data.health:
+            _LOGGER.info("Adding sensor for %s", name)
+            sensors.append(
+                HpIloHealthSensor(
+                    coordinator=coordinator,
+                    entry=entry,
+                    device_info=device_info,
+                    part=part,
+                    name=name,
                 )
             )
 
@@ -471,6 +496,37 @@ class HpIloEnergySensor(CoordinatorEntity[HpIloDataUpdateCoordinator], RestoreSe
         """Integrate the new power reading and update the state."""
         self._integrate()
         super()._handle_coordinator_update()
+
+
+class HpIloHealthSensor(CoordinatorEntity[HpIloDataUpdateCoordinator], SensorEntity):
+    """Health of the server, or of one kind of part in it."""
+
+    _attr_has_entity_name = True
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_options = HEALTH_STATES
+
+    def __init__(
+        self,
+        coordinator: HpIloDataUpdateCoordinator,
+        entry: ConfigEntry,
+        device_info: DeviceInfo,
+        part: str,
+        name: str,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator)
+        self._part = part
+        self._attr_device_info = device_info
+        self._attr_name = name
+        self._attr_unique_id = f"{entry.data['unique_id']}_health_{part}"
+
+    @property
+    def native_value(self) -> str | None:
+        """Return the health."""
+        if not self.coordinator.data:
+            return None
+        return self.coordinator.data.health.get(self._part)
 
 
 class HpIloNicSensor(CoordinatorEntity[HpIloDataUpdateCoordinator], SensorEntity):

@@ -1,7 +1,7 @@
 """DataUpdateCoordinator for HP iLO integration."""
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import timedelta
 import logging
@@ -44,11 +44,17 @@ POWER_ON_MAX_GAP = timedelta(minutes=5)
 SYSTEM = "/redfish/v1/Systems/1/"
 THERMAL = "/redfish/v1/Chassis/1/Thermal/"
 POWER = "/redfish/v1/Chassis/1/Power/"
+SMART_STORAGE = "/redfish/v1/Systems/1/SmartStorage/"  # not on every iLO
 MANAGER = "/redfish/v1/Managers/1/"
 MANAGER_NICS = "/redfish/v1/Managers/1/EthernetInterfaces/"
 NETWORK_ADAPTERS = "/redfish/v1/Systems/1/NetworkAdapters/"  # iLO 4
 BASE_NETWORK_ADAPTERS = "/redfish/v1/Systems/1/BaseNetworkAdapters/"  # iLO 5+
 RESET_ACTION = "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset/"
+
+# Health values, from best to worst, as Redfish reports them
+HEALTH_STATES = ["OK", "Warning", "Critical"]
+# The words RIBCL uses instead. Others, such as "Not Installed", are no health.
+RIBCL_HEALTH = {"ok": "OK", "degraded": "Warning", "failed": "Critical"}
 
 
 @dataclass
@@ -75,6 +81,9 @@ class HpIloData:
     # Power readings in Watts (present, average, minimum, maximum)
     power_readings: dict[str, Any] | None = None
 
+    # Health ("OK", "Warning" or "Critical") of the server and of its parts
+    health: dict[str, str] = field(default_factory=dict)
+
     # NIC information (keyed by "{port_description} {network_port} ({mac_suffix})")
     nic_information: dict[str, dict[str, Any]] | None = None
 
@@ -89,6 +98,52 @@ def _power_state(system: dict[str, Any]) -> str | None:
 def _absent(resource: dict[str, Any]) -> bool:
     status = resource.get("Status") or {}
     return str(status.get("State", "")).lower() == "absent"
+
+
+def _health(resource: dict[str, Any]) -> str | None:
+    """Return the health of a Redfish resource."""
+    status = resource.get("Status") or {}
+    # Summaries use "HealthRollUp" on iLO 4 and "HealthRollup" on newer iLOs.
+    for key in ("Health", "HealthRollUp", "HealthRollup"):
+        if status.get(key) in HEALTH_STATES:
+            return status[key]
+    return None
+
+
+def _worst_health(values: Iterable[str | None]) -> str | None:
+    """Return the worst known health."""
+    return max((v for v in values if v), key=HEALTH_STATES.index, default=None)
+
+
+def _redfish_health(
+    system: dict[str, Any],
+    thermal: dict[str, Any],
+    power: dict[str, Any],
+    storage: dict[str, Any],
+) -> dict[str, str]:
+    """Return the health of the server and of its parts."""
+    health = {
+        "server": _health(system),
+        "fans": _worst_health(map(_health, thermal.get("Fans") or [])),
+        "memory": _health(system.get("MemorySummary") or {}),
+        "power_supplies": _worst_health(map(_health, power.get("PowerSupplies") or [])),
+        "processor": _health(system.get("ProcessorSummary") or {}),
+        "storage": _health(storage),
+        "temperature": _worst_health(map(_health, thermal.get("Temperatures") or [])),
+    }
+    return {part: value for part, value in health.items() if value}
+
+
+def _ribcl_health(at_a_glance: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """Return the same from the RIBCL summary, which has no value for the server."""
+    health = {}
+    for part, summary in at_a_glance.items():
+        value = RIBCL_HEALTH.get(str(summary.get("status")).lower())
+        if value:
+            health[part] = value
+    if server := _worst_health(health.values()):
+        health["server"] = server
+    return health
 
 
 def _nic_status(resource: dict[str, Any]) -> str:
@@ -277,6 +332,8 @@ class HpIloDataUpdateCoordinator(DataUpdateCoordinator[HpIloData]):
 
         if (power := await self._async_get_optional(client, POWER)) is not None:
             data.power_readings = _power_readings(power)
+        storage = await self._async_get_optional(client, SMART_STORAGE)
+        data.health = _redfish_health(system, thermal, power or {}, storage or {})
         data.nic_information = await self._async_redfish_nics(client)
         data.power_on_time = await self._async_power_on_time(data.power_status == "ON")
         return data
@@ -420,6 +477,7 @@ class HpIloDataUpdateCoordinator(DataUpdateCoordinator[HpIloData]):
                 data.fans[fan["label"]] = speed
             data.firmware_version = (health.get("firmware_information") or {}).get("iLO")
             data.nic_information = health.get("nic_information")
+            data.health = _ribcl_health(health.get("health_at_a_glance") or {})
 
         data.power_status = optional("power status", ilo.get_host_power_status)
         data.power_on_time = optional("power on time", ilo.get_server_power_on_time)

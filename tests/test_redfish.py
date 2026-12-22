@@ -109,6 +109,9 @@ def _mock_ilo(
     )
     aioclient_mock.get(f"{BASE}/redfish/v1/Chassis/1/Thermal/", json=THERMAL)
     aioclient_mock.get(f"{BASE}/redfish/v1/Chassis/1/Power/", json=power)
+    aioclient_mock.get(
+        f"{BASE}/redfish/v1/Systems/1/SmartStorage/", status=HTTPStatus.NOT_FOUND
+    )
     aioclient_mock.get(f"{BASE}/redfish/v1/Managers/1/", json=MANAGER)
     aioclient_mock.get(
         f"{BASE}/redfish/v1/Managers/1/EthernetInterfaces/", json=MANAGER_NICS
@@ -384,6 +387,9 @@ async def test_ilo5_resources(hass, aioclient_mock, ribcl):
                                 "Status": {"Health": "OK", "State": "Enabled"}}]},
     )
     aioclient_mock.get(f"{BASE}/redfish/v1/Chassis/1/Power/", json=POWER_METERED)
+    aioclient_mock.get(
+        f"{BASE}/redfish/v1/Systems/1/SmartStorage/", status=HTTPStatus.NOT_FOUND
+    )
     aioclient_mock.get(
         f"{BASE}/redfish/v1/Managers/1/", json={"FirmwareVersion": "iLO 5 v2.72"}
     )

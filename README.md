@@ -8,6 +8,7 @@ A drop-in replacement for the [official HP iLO integration](https://www.home-ass
 - **Auto-discovery** — Automatically discovers iLO devices on your network via SSDP
 - **Statistics support** — Proper `device_class` and `state_class` for long-term statistics ([PR #65900](https://github.com/home-assistant/core/pull/65900))
 - **Energy (kWh) sensor** — Estimated energy consumption of the server, usable in the Energy dashboard
+- **Health sensors** — Health of the server and of its fans, memory, power supplies, processors, storage and temperatures, to get an alert when something fails
 - **Power control switch** — Turn server on/off via `set_host_power()` ([PR #32209](https://github.com/home-assistant/core/pull/32209))
 - **Power button entities** — Simulate physical power button press, hold (force off), and server reset
 - **Binary sensor for power state** — Proper ON/OFF binary sensor instead of enum
@@ -45,7 +46,7 @@ Basic Device seems to be the one most common and is already supported by Home As
 Platform | Description
 -- | --
 `binary_sensor` | Server power state (ON/OFF).
-`sensor` | Temperature sensors, fan speed sensors, power-on time, power readings, estimated energy (kWh), NIC status.
+`sensor` | Temperature sensors, fan speed sensors, power-on time, power readings, estimated energy (kWh), health, NIC status.
 `switch` | Server power control (turn on/off).
 `button` | Power button press, hold, and server reset.
 
@@ -65,6 +66,10 @@ iLO only reports instantaneous power (present / average / minimum / maximum, in 
 - The total is restored after a restart of Home Assistant (a crash can lose the last few minutes, as for any restored entity).
 - If two valid readings are more than 5 minutes apart (iLO unreachable, Home Assistant stopped...), the gap is **not** counted: the value never jumps and never goes back to zero. The sensor shows as unavailable while iLO returns no valid reading.
 - Accuracy is that of a 60 s sampling of the iLO power meter: it is an estimate, not a metered value. It is not retroactive: counting starts when the entity is created.
+
+### Health
+
+The **Server Health** sensor is `OK`, `Warning` or `Critical`. The **Fan**, **Memory**, **Power Supply**, **Processor**, **Storage** and **Temperature Health** sensors show which part is the cause; each has the state of the worst part of its kind. Only the parts that iLO reports get a sensor. Over RIBCL (iLOs without Redfish), "Degraded" is shown as `Warning` and "Failed" as `Critical`.
 
 ### ⚠️ Power Control Entities - Disabled by Default
 
